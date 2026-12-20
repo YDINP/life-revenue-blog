@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { autoPublishToWP } from './wp-autopublish.mjs';
+import { pickKit, appendMoneyBlock, SEASON } from './money-rules.mjs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -318,14 +319,14 @@ function appendAiDisclosure(body) {
 function pickCoupangProducts(categoryName, count = 2, body = '') {
   const products = coupangLinks[categoryName] || [];
   if (!products.length) return [];
-  const hay = String(body).replace(/s+/g, ' ');
+  const hay = String(body).replace(/\s+/g, ' ');
   if (!hay) return [];
   // 상품명엔 규격(M2·28인치)이 붙어 본문 표현과 그대로 겹치지 않는다.
   // 제목 전체 → 숫자 낀 토큰을 뺀 한글 부분 → 가장 긴 한글 토큰 순으로 느슨하게 본다.
   const keysOf = (title) => {
     const t = String(title || '').trim();
     if (!t) return [];
-    const ko = t.split(/s+/).filter((w) => /[가-힣]{2,}/.test(w) && !/d/.test(w));
+    const ko = t.split(/\s+/).filter((w) => /[가-힣]{2,}/.test(w) && !/\d/.test(w));
     const keys = [t, ko.join(' ')];
     if (ko.length) keys.push(ko.slice().sort((a, b) => b.length - a.length)[0]);
     return [...new Set(keys.filter((k) => k && k.length >= 2))];
@@ -567,11 +568,23 @@ ${citableSources.map((s) => `  - [${s.title}](${s.url})`).join('\n')}` : `- 인�
 ${allPosts.slice(-20).map(p => `- "${p.title}" → /blog/${p.slug}/`).join('\n')}
 ` : '';
 
+  // 주제에 맞는 계산기가 있으면 본문에서 1번만 가리키게 한다(링크 블록은 코드가 끝에 붙인다).
+  const kitHint = pickKit(keyword, searchTerm);
+  const financeHint = /finance/i.test(categoryName) || !!kitHint?.coupangBlocked;
+  const toolInstruction = kitHint?.calcs?.length ? `
+**계산기 연결(필수)**: 이 사이트에는 아래 계산기가 있습니다. 독자가 자기 숫자를 넣어 볼 만한 단락에서
+**딱 한 번** "[${kitHint.calcs[0].name}](${kitHint.calcs[0].url})로 바로 계산해 볼 수 있습니다"처럼 연결하세요.
+계산 결과 수치를 본문에 지어내지 마세요(예시 계산은 입력값을 밝힐 때만).
+` : '';
+  const noProductInstruction = financeHint ? '\n이 글은 금융·세금 주제이므로 상품·금융상품 추천 문장을 넣지 마세요.\n' : '';
+  const month = Number(mm);
+  const seasonInstruction = SEASON[month] ? `\n이번 달 독자 관심사(참고만, 억지로 넣지 말 것): ${SEASON[month].note}\n` : '';
+
   const prompt = `당신은 한국어 블로그 작성 전문가입니다.
 "${keyword}" 주제로 SEO 최적화된 블로그 포스트를 작성해주세요.
 
 카테고리: ${categoryName}
-${dupeGuard}${engagingInstruction}${revenueInstruction}${internalLinkInstruction}
+${dupeGuard}${engagingInstruction}${financeHint ? '' : revenueInstruction}${toolInstruction}${noProductInstruction}${seasonInstruction}${internalLinkInstruction}
 **최우선 원칙 — 최신 데이터 기반 작성 (정보 신뢰도가 핵심)**:
 - 오늘은 ${dateStr}입니다. 이 시점 기준 실제 존재하는 제품, 서비스, 통계 수치만 사용
 - 허구의 수치나 브랜드명을 만들어내지 말 것. 확실하지 않으면 "공식 발표 예정" 등으로 표기
@@ -699,7 +712,12 @@ ${chartInstruction}
   const heroImage = await fetchHeroImage(searchTerm);
 
   // Pick coupang products
-  const coupangProducts = revenue ? pickCoupangProducts(categoryName, 2, content) : [];
+  // 수익 블록: 제목·키워드 기준 규칙(money-rules.mjs). 금융·세금 글은 쿠팡 카드·검색 링크를 모두 끈다.
+  const kit = pickKit(title, keyword, content);
+  const financePost = /finance/i.test(categoryName) || !!kit?.coupangBlocked;
+  if (kit && financePost) { kit.coupang = []; kit.coupangBlocked = true; }
+  const coupangProducts = revenue && !financePost ? pickCoupangProducts(categoryName, 2, content) : [];
+  console.log(`[Money] rule=${kit?.rule || '-'} calcs=${kit?.calcs.length || 0} coupangCards=${coupangProducts.length} coupangSearch=${financePost ? 'blocked' : kit?.coupang.length || 0}`);
 
   // 마크다운 「추천 상품」 섹션은 더 이상 만들지 않는다.
   // publish-wordpress.mjs 의 buildCoupangCards() 가 같은 상품으로 .cpc-wrap 카드를 만들어
@@ -737,7 +755,7 @@ coupangLinks:
 ${coupangYaml}
 ${faqYaml}---`;
 
-  const bodyWithDisclosure = appendAiDisclosure(`${content}${coupangSection}`);
+  const bodyWithDisclosure = appendAiDisclosure(appendMoneyBlock(`${content}${coupangSection}`, kit));
   const fullContent = `${frontmatter}
 
 ${bodyWithDisclosure}

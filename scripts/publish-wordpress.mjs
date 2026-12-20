@@ -18,6 +18,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
 import { renderCharts } from './chart-static.mjs';
+import { mdBlock } from './md-blocks.mjs';
 import { createRequire } from 'module';
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -187,13 +188,17 @@ function mdToHtml(src, canonicalUrl, { keepChartDivs = false } = {}) {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/^!\[[^\]]*\]\(([^)]+)\)/gm, '<figure><img src="$1" alt=""/></figure>')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+  // 제목 바로 아래 줄에 붙은 목록도 목록으로 바뀌게 빈 줄을 넣는다.
+  s = s.replace(/^(<h[23]>.*<\/h[23]>)\n(?!\n)/gm, '$1\n\n');
   s = s.split(/\n{2,}/).map((p) => {
     p = p.trim();
     if (!p) return '';
     if (/^ \d+ $/.test(p)) return p;              // 코드펜스 placeholder
     if (/^\|.*\|/.test(p) && p.includes('\n')) return mdTable(p);   // 마크다운 표
+    // 굵게·링크로 시작하는 문단은 HTML 블록이 아니므로 목록 줄이 있으면 바꾼다.
+    if (/^<(?:strong|mark|a|code)\b/.test(p)) return mdBlock(p) ?? p;
     if (/^</.test(p)) return p;                                       // 원시 HTML 블록 그대로
-    return `<p>${p.replace(/\n/g, '<br>')}</p>`;
+    return mdBlock(p) ?? `<p>${p.replace(/\n/g, '<br>')}</p>`;
   }).join('\n');
   s = s.replace(/ (\d+) /g, (_x, i) => renderCodeCard(fences[i]));
   s = s.replace(/(\d+)/g, (_x, i) => `<code>${esc(inlines[i])}</code>`);
