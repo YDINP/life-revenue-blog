@@ -58,6 +58,9 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Install runtime deps
+        run: npm install --no-save --no-package-lock prismjs@1.30.0
+
       - name: Generate blog post
         run: node scripts/generate-post.mjs
         env:
